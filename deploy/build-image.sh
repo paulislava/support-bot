@@ -14,6 +14,8 @@ git -C "$work" checkout -q --detach FETCH_HEAD
 build_options=()
 if [[ $engine == docker ]]; then
     build_options=(--network host)
+else
+    build_options=(--isolation chroot)
 fi
 "$engine" build "${build_options[@]}" --label "org.opencontainers.image.revision=$sha" \
     -t "docker.io/paulislava/support-bot:$sha" "$work"

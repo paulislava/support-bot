@@ -32,7 +32,7 @@ builder=prod
 if [[ $route != prod && -f pc-ssh.conf ]]; then
     archive=$(mktemp /opt/support-bot/image.XXXXXX)
     trap 'rm -f "$archive"' EXIT
-    if printf '%s\n' "$sha" | timeout 360 ssh -F pc-ssh.conf support-builder >"$archive" \
+    if timeout 360 ssh -T -F pc-ssh.conf support-builder "build $sha" >"$archive" \
         && gzip -t "$archive" && docker load <"$archive"; then
         builder=pc
     elif [[ $route == pc ]]; then
