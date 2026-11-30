@@ -1,0 +1,51 @@
+name: Deploy support bot
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/**
+      - package.json
+      - package-lock.json
+      - tsconfig.json
+      - Dockerfile
+      - deploy/**
+      - .github/workflows/deploy.yml
+  workflow_dispatch:
+    inputs:
+      builder:
+        description: Build location
+        type: choice
+        options: [auto, pc, prod]
+        default: auto
+
+permissions:
+  contents: read
+
+concurrency:
+  group: support-bot-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      SUPPORT_DEPLOY_KEY: ${{ secrets.SUPPORT_DEPLOY_KEY }}
+      SUPPORT_DEPLOY_HOST_KEY: ${{ vars.SUPPORT_DEPLOY_HOST_KEY }}
+      BUILDER: ${{ inputs.builder || 'auto' }}
+    steps:
+      - name: Release the current main with health checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key_dir=$(mktemp -d)
+          trap 'rm -rf "$key_dir"' EXIT
+          printf '%s\n' "$SUPPORT_DEPLOY_KEY" >"$key_dir/id"
+          printf '%s\n' "$SUPPORT_DEPLOY_HOST_KEY" >"$key_dir/known_hosts"
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
+            -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+            -o UserKnownHostsFile="$key_dir/known_hosts" -i "$key_dir/id" \
+            root@45.9.41.107 "release $GITHUB_SHA $BUILDER"
