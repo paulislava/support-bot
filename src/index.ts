@@ -82,6 +82,10 @@ export class SupportBot {
       info jsonb NOT NULL DEFAULT '{}', webhook_url text, telegram_topic_id bigint UNIQUE, intro_message_id bigint,
       created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(service,user_id)
     );
+    CREATE TABLE IF NOT EXISTS support_topic_aliases (
+      telegram_topic_id bigint PRIMARY KEY,
+      thread_id uuid NOT NULL REFERENCES support_threads(id) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS support_messages (
       id uuid PRIMARY KEY, thread_id uuid NOT NULL REFERENCES support_threads(id),
       sender text NOT NULL CHECK(sender IN ('user','support')), channel text NOT NULL CHECK(channel IN ('app','email')),
@@ -168,8 +172,14 @@ export class SupportBot {
       const threadId=/^info:[0-9a-f-]{36}$/.test(callbackData)?callbackData.slice(5):null;
       const legacyUserId=/^support_info:[0-9a-f-]{36}$/.test(callbackData)?callbackData.slice(13):null;
       if (threadId||legacyUserId) {
-        const row = (await this.pool.query('SELECT * FROM support_threads WHERE (id=$1::uuid OR (service=$2 AND user_id=$3)) AND telegram_topic_id=$4',[threadId,'PaulIsLavaTV',legacyUserId,callback.message.message_thread_id])).rows[0];
-        if (row) await this.telegram('sendMessage',{chat_id:this.config.adminChatId,message_thread_id:row.telegram_topic_id,text:this.infoText(row)});
+        const topicId = callback.message.message_thread_id;
+        const row = (await this.pool.query(`SELECT * FROM support_threads
+          WHERE (id=$1::uuid OR (service=$2 AND user_id=$3))
+            AND id=COALESCE(
+              (SELECT id FROM support_threads WHERE telegram_topic_id=$4),
+              (SELECT thread_id FROM support_topic_aliases WHERE telegram_topic_id=$4)
+            )`, [threadId, 'PaulIsLavaTV', legacyUserId, topicId])).rows[0];
+        if (row) await this.telegram('sendMessage',{chat_id:this.config.adminChatId,message_thread_id:topicId,text:this.infoText(row)});
       }
       await this.telegram('answerCallbackQuery',{callback_query_id:callback.id}); return;
     }
@@ -181,7 +191,11 @@ export class SupportBot {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      const thread = (await client.query('SELECT * FROM support_threads WHERE telegram_topic_id=$1 FOR UPDATE',[message.message_thread_id])).rows[0];
+      const thread = (await client.query(`SELECT * FROM support_threads
+        WHERE id=COALESCE(
+          (SELECT id FROM support_threads WHERE telegram_topic_id=$1),
+          (SELECT thread_id FROM support_topic_aliases WHERE telegram_topic_id=$1)
+        ) FOR UPDATE`, [message.message_thread_id])).rows[0];
       if (!thread) { await client.query('ROLLBACK'); return; }
       const existing = (await client.query('SELECT 1 FROM support_messages WHERE telegram_update_id=$1',[update.update_id])).rowCount;
       if (existing) { await client.query('COMMIT'); return; }
